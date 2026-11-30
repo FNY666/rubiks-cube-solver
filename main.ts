@@ -1,0 +1,47 @@
+// The entry: it solves the ten cubes of the set.
+//
+// Each instance's input is /input/<id>/cube.txt, a facelet string of a scrambled 3x3x3 cube; the answer is
+// /output/<id>/solution.txt, the moves that solve it, in the half-turn metric (U, R, F, D, L and B, each with
+// 2 or ' for a half or a counter-clockwise turn), separated by white space.
+//
+// The solver is the two-phase search of src/solver.ts.  It counts the states it visits and never reads a clock,
+// so two runs of the program answer the same cubes the same way.  The budget of states it may visit is a fixed
+// number, so the work does not depend on how fast the machine is.
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { fromFacelets, MOVE_NAMES } from './src/cube.ts';
+import { solve } from './src/solver.ts';
+
+const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
+const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+
+/**
+ * The number of states the search may visit for one cube.
+ *
+ * The whole set has a wall budget of sixty seconds, and ten cubes share it.  The budget is a count of states and
+ * not a time, so the program answers the same cubes the same way however fast the machine is.  The search finds
+ * a solution well before the budget is spent; what is left of it only makes the solution shorter.
+ */
+const NODE_BUDGET = 12_000_000;
+
+/** The longest solution the program will write. */
+const MAX_LENGTH = 22;
+
+for (const id of readdirSync(I).sort()) {
+  const text = readFileSync(join(I, id, 'cube.txt'), 'utf8').trim();
+  const cube = fromFacelets(text);
+  mkdirSync(join(O, id), { recursive: true });
+  if (cube === null) {
+    // A cube that does not parse: there is nothing to answer, but the file has to be there.
+    writeFileSync(join(O, id, 'solution.txt'), '\n');
+    continue;
+  }
+  const moves = solve(cube, MAX_LENGTH, NODE_BUDGET);
+  if (moves === null) {
+    writeFileSync(join(O, id, 'solution.txt'), '\n');
+    continue;
+  }
+  const text2 = Array.from(moves, (m) => MOVE_NAMES[m]).join(' ') + '\n';
+  writeFileSync(join(O, id, 'solution.txt'), text2);
+}
