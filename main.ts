@@ -23,7 +23,7 @@ const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
  * not a time, so the program answers the same cubes the same way however fast the machine is.  The search finds
  * a solution well before the budget is spent; what is left of it only makes the solution shorter.
  */
-const NODE_BUDGET = 14_000_000;
+const NODE_BUDGET = 10_000_000;
 
 /** The longest solution the program will write. */
 const MAX_LENGTH = 22;
