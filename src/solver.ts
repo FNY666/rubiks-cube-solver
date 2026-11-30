@@ -313,12 +313,12 @@ export function buildTables(): Tables {
   if (T !== null) return T;
   buildRankTables();
 
-  const twistMv = new Int32Array(N_TWIST * MOVES);
-  const flipMv = new Int32Array(N_FLIP * MOVES);
-  const sliceMv = new Int32Array(N_SLICE * MOVES);
-  const ordMv = new Int32Array(N_ORD * MOVES);
-  const cpMv = new Int32Array(N_PERM8 * MOVES);
-  const feMv = new Int32Array(N_PERM8 * MOVES);
+  const btwistMv = new Int32Array(N_TWIST * MOVES);
+  const bflipMv = new Int32Array(N_FLIP * MOVES);
+  const bsliceMv = new Int32Array(N_SLICE * MOVES);
+  const bordMv = new Int32Array(N_ORD * MOVES);
+  const bcpMv = new Int32Array(N_PERM8 * MOVES);
+  const bfeMv = new Int32Array(N_PERM8 * MOVES);
 
   // The twist's move table.
   for (let t = 0; t < N_TWIST; t++) {
@@ -332,7 +332,7 @@ export function buildTables(): Tables {
     let sum = 0;
     for (let i = 0; i < 7; i++) sum += st.co[i];
     st.co[7] = (3 - (sum % 3)) % 3;
-    for (let m = 0; m < MOVES; m++) twistMv[t * MOVES + m] = twistOf(apply(st, m));
+    for (let m = 0; m < MOVES; m++) btwistMv[t * MOVES + m] = twistOf(apply(st, m));
   }
 
   // The flip's move table.
@@ -347,14 +347,14 @@ export function buildTables(): Tables {
     let sum = 0;
     for (let i = 0; i < 11; i++) sum += st.eo[i];
     st.eo[11] = sum % 2;
-    for (let m = 0; m < MOVES; m++) flipMv[f * MOVES + m] = flipOf(apply(st, m));
+    for (let m = 0; m < MOVES; m++) bflipMv[f * MOVES + m] = flipOf(apply(st, m));
   }
 
   // The equatorial edges' set of positions.
   for (let s = 0; s < N_SLICE; s++) {
     const sorted = unrankSet(s);
     const st = probeEdges(EQUATOR.slice(), sorted);
-    for (let m = 0; m < MOVES; m++) sliceMv[s * MOVES + m] = sliceOf(apply(st, m));
+    for (let m = 0; m < MOVES; m++) bsliceMv[s * MOVES + m] = sliceOf(apply(st, m));
   }
 
   // The equatorial edges' order among their positions.  Only the moves of the second phase are of use, since
@@ -365,7 +365,7 @@ export function buildTables(): Tables {
     // sits at the position EQUATOR[perm[i]].
     const pos = perm.map((p) => EQUATOR[p]);
     const st = probeEdges(EQUATOR.slice(), pos);
-    for (let m = 0; m < MOVES; m++) ordMv[o * MOVES + m] = ordOf(apply(st, m));
+    for (let m = 0; m < MOVES; m++) bordMv[o * MOVES + m] = ordOf(apply(st, m));
   }
 
   // The corners' permutation.
@@ -375,7 +375,7 @@ export function buildTables(): Tables {
       cp: Int8Array.from(pieces), co: new Int8Array(8),
       ep: Int8Array.from({ length: 12 }, (_, i) => i), eo: new Int8Array(12),
     };
-    for (let m = 0; m < MOVES; m++) cpMv[c * MOVES + m] = cpOf(apply(st, m));
+    for (let m = 0; m < MOVES; m++) bcpMv[c * MOVES + m] = cpOf(apply(st, m));
   }
 
   // The frame edges' permutation.
@@ -400,31 +400,31 @@ export function buildTables(): Tables {
       st.ep[p] = k;
       used[k] = 1;
     }
-    for (let m = 0; m < MOVES; m++) feMv[e * MOVES + m] = feOf(apply(st, m));
+    for (let m = 0; m < MOVES; m++) bfeMv[e * MOVES + m] = feOf(apply(st, m));
   }
 
   // The pruning tables.
-  const pTwist = new Uint8Array(N_TWIST * N_SLICE).fill(255);
-  const pFlip = new Uint8Array(N_FLIP * N_SLICE).fill(255);
+  const bpTwist = new Uint8Array(N_TWIST * N_SLICE).fill(255);
+  const bpFlip = new Uint8Array(N_FLIP * N_SLICE).fill(255);
   // The second phase's tables hold the order of the equatorial edges together with the permutation of the corners
   // and with the permutation of the frame edges: the order is a coordinate of its own, of twenty-four states, and
   // the second phase's moves keep the equatorial edges among their own positions.
-  const pCorner = new Uint8Array(N_ORD * N_PERM8).fill(255);
-  const pEdge = new Uint8Array(N_ORD * N_PERM8).fill(255);
+  const bpCorner = new Uint8Array(N_ORD * N_PERM8).fill(255);
+  const bpEdge = new Uint8Array(N_ORD * N_PERM8).fill(255);
 
   {
     // The goal of the first phase: the twist zero, the flip zero and the equatorial edges home.
     const home = setRank(EQUATOR.slice());
     const queue = new Int32Array(N_TWIST * N_SLICE);
     let head = 0, tail = 0;
-    pTwist[home] = 0; queue[tail++] = home;
+    bpTwist[home] = 0; queue[tail++] = home;
     while (head < tail) {
       const s = queue[head++];
       const t = (s / N_SLICE) | 0, sl = s % N_SLICE;
-      const d = pTwist[s] + 1;
+      const d = bpTwist[s] + 1;
       for (let m = 0; m < MOVES; m++) {
-        const x = twistMv[t * MOVES + m] * N_SLICE + sliceMv[sl * MOVES + m];
-        if (pTwist[x] === 255) { pTwist[x] = d; queue[tail++] = x; }
+        const x = btwistMv[t * MOVES + m] * N_SLICE + bsliceMv[sl * MOVES + m];
+        if (bpTwist[x] === 255) { bpTwist[x] = d; queue[tail++] = x; }
       }
     }
   }
@@ -432,14 +432,14 @@ export function buildTables(): Tables {
     const home = setRank(EQUATOR.slice());
     const queue = new Int32Array(N_FLIP * N_SLICE);
     let head = 0, tail = 0;
-    pFlip[home] = 0; queue[tail++] = home;
+    bpFlip[home] = 0; queue[tail++] = home;
     while (head < tail) {
       const s = queue[head++];
       const f = (s / N_SLICE) | 0, sl = s % N_SLICE;
-      const d = pFlip[s] + 1;
+      const d = bpFlip[s] + 1;
       for (let m = 0; m < MOVES; m++) {
-        const x = flipMv[f * MOVES + m] * N_SLICE + sliceMv[sl * MOVES + m];
-        if (pFlip[x] === 255) { pFlip[x] = d; queue[tail++] = x; }
+        const x = bflipMv[f * MOVES + m] * N_SLICE + bsliceMv[sl * MOVES + m];
+        if (bpFlip[x] === 255) { bpFlip[x] = d; queue[tail++] = x; }
       }
     }
   }
@@ -449,31 +449,34 @@ export function buildTables(): Tables {
     // at once.
     const queue = new Int32Array(N_ORD * N_PERM8);
     let head = 0, tail = 0;
-    pCorner[0] = 0; queue[tail++] = 0;
+    bpCorner[0] = 0; queue[tail++] = 0;
     while (head < tail) {
       const s = queue[head++];
       const ord = (s / N_PERM8) | 0, c = s % N_PERM8;
-      const d = pCorner[s] + 1;
+      const d = bpCorner[s] + 1;
       for (const m of MOVES2) {
-        const x = ordMv[ord * MOVES + m] * N_PERM8 + cpMv[c * MOVES + m];
-        if (pCorner[x] === 255) { pCorner[x] = d; queue[tail++] = x; }
+        const x = bordMv[ord * MOVES + m] * N_PERM8 + bcpMv[c * MOVES + m];
+        if (bpCorner[x] === 255) { bpCorner[x] = d; queue[tail++] = x; }
       }
     }
     const queue2 = new Int32Array(N_ORD * N_PERM8);
     head = 0; tail = 0;
-    pEdge[0] = 0; queue2[tail++] = 0;
+    bpEdge[0] = 0; queue2[tail++] = 0;
     while (head < tail) {
       const s = queue2[head++];
       const ord = (s / N_PERM8) | 0, e = s % N_PERM8;
-      const d = pEdge[s] + 1;
+      const d = bpEdge[s] + 1;
       for (const m of MOVES2) {
-        const x = ordMv[ord * MOVES + m] * N_PERM8 + feMv[e * MOVES + m];
-        if (pEdge[x] === 255) { pEdge[x] = d; queue2[tail++] = x; }
+        const x = bordMv[ord * MOVES + m] * N_PERM8 + bfeMv[e * MOVES + m];
+        if (bpEdge[x] === 255) { bpEdge[x] = d; queue2[tail++] = x; }
       }
     }
   }
 
-  T = { twistMv, flipMv, sliceMv, ordMv, cpMv, feMv, pTwist, pFlip, pCorner, pEdge };
+  T = { btwistMv, bflipMv, bsliceMv, bordMv, bcpMv, bfeMv, bpTwist, bpFlip, bpCorner, bpEdge };
+  pTwist = bpTwist; pFlip = bpFlip; pCorner = bpCorner; pEdge = bpEdge;
+  twistMv = btwistMv; flipMv = bflipMv; sliceMv = bsliceMv;
+  ordMv = bordMv; cpMv = bcpMv; feMv = bfeMv;
   return T;
 }
 
@@ -506,17 +509,22 @@ let bestLen = 0;
 let startCube: CubieState;
 let tab: Tables;
 
+// The tables the searches read, kept at the top level so that the hot loops read a plain variable.
+var pTwist: Uint8Array, pFlip: Uint8Array, pCorner: Uint8Array, pEdge: Uint8Array;
+var twistMv: Int32Array, flipMv: Int32Array, sliceMv: Int32Array;
+var ordMv: Int32Array, cpMv: Int32Array, feMv: Int32Array;
+
 /** The lower bound on the moves the first phase still needs. */
 function bound1(twist: number, flip: number, slice: number): number {
-  const a = tab.pTwist[twist * N_SLICE + slice];
-  const b = tab.pFlip[flip * N_SLICE + slice];
+  const a = pTwist[twist * N_SLICE + slice];
+  const b = pFlip[flip * N_SLICE + slice];
   return a > b ? a : b;
 }
 
 /** The lower bound on the moves the second phase still needs. */
 function bound2(ord: number, cp: number, fe: number): number {
-  const a = tab.pCorner[ord * N_PERM8 + cp];
-  const b = tab.pEdge[ord * N_PERM8 + fe];
+  const a = pCorner[ord * N_PERM8 + cp];
+  const b = pEdge[ord * N_PERM8 + fe];
   return a > b ? a : b;
 }
 
@@ -549,7 +557,7 @@ function phase2(ord: number, cp: number, fe: number, left: number, last: number)
     while (i < next.length) {
       const m = next[i];
       i++;
-      const no = tab.ordMv[o * MOVES + m], nc = tab.cpMv[c * MOVES + m], ne = tab.feMv[e * MOVES + m];
+      const no = ordMv[o * MOVES + m], nc = cpMv[c * MOVES + m], ne = feMv[e * MOVES + m];
       if (bound2(no, nc, ne) <= l - 1) {
         fNext[depth] = i;
         path2[depth] = m;
@@ -626,7 +634,7 @@ function phase1(twist: number, flip: number, slice: number, left: number, last: 
     while (i < next.length) {
       const m = next[i];
       i++;
-      const nt = tab.twistMv[t * MOVES + m], nf = tab.flipMv[f * MOVES + m], ns = tab.sliceMv[sl * MOVES + m];
+      const nt = twistMv[t * MOVES + m], nf = flipMv[f * MOVES + m], ns = sliceMv[sl * MOVES + m];
       if (bound1(nt, nf, ns) <= l - 1) {
         fNext[depth] = i;
         path[depth] = m;
