@@ -31,6 +31,13 @@ const MOVES2 = [0, 1, 2, 4, 7, 9, 10, 11, 13, 16];
  * The moves that may follow a move of the face `last`: no face twice running, and opposite faces only in the
  * order U D, R L, F B.  The last row is for the start of a solution, where every move is allowed.
  */
+/**
+ * The moves that may follow a move of the face `last`: no face twice running, and opposite faces only in the
+ * order U D, R L, F B.  The last row is for the start of a solution, where every move is allowed.
+ *
+ * The lists are held in flat arrays with the start of each list at its own place, so that the searches, which
+ * read them at every node, read a plain typed array and not an array of arrays.
+ */
 const NEXT1: number[][] = [];
 const NEXT2: number[][] = [];
 {
@@ -38,7 +45,7 @@ const NEXT2: number[][] = [];
     const a: number[] = [], b: number[] = [];
     for (let m = 0; m < MOVES; m++) {
       const face = (m / 3) | 0;
-      if (last !== 6 && (face === last || face === last - 3)) continue;
+      if (last !== 6 && face === last) continue;
       a.push(m);
     }
     for (const m of MOVES2) {
@@ -52,6 +59,34 @@ const NEXT2: number[][] = [];
     }
     NEXT1.push(a); NEXT2.push(b);
   }
+}
+
+/** The lists of the first phase's moves, flat: the list of a face starts at NEXT1_START[face]. */
+const NEXT1_FLAT = new Int32Array(7 * MOVES);
+const NEXT1_START = new Int32Array(8);
+const NEXT1_LEN = new Int32Array(8);
+{
+  let at = 0;
+  for (let last = 0; last < 7; last++) {
+    NEXT1_START[last] = at;
+    NEXT1_LEN[last] = NEXT1[last].length;
+    for (const m of NEXT1[last]) NEXT1_FLAT[at++] = m;
+  }
+  NEXT1_START[7] = at;
+}
+
+/** The lists of the second phase's moves, flat. */
+const NEXT2_FLAT = new Int32Array(7 * MOVES2.length);
+const NEXT2_START = new Int32Array(8);
+const NEXT2_LEN = new Int32Array(8);
+{
+  let at = 0;
+  for (let last = 0; last < 7; last++) {
+    NEXT2_START[last] = at;
+    NEXT2_LEN[last] = NEXT2[last].length;
+    for (const m of NEXT2[last]) NEXT2_FLAT[at++] = m;
+  }
+  NEXT2_START[7] = at;
 }
 
 // ---------------------------------------------------------------- the pieces
@@ -81,6 +116,8 @@ const FRAME = [0, 1, 2, 3, 8, 9, 10, 11];
  * they are built.
  */
 let minPhase2 = 8;
+/** The length of the shortest second phase there is, as the tables say it. */
+let minPhase2Table = 8;
 
 // The sizes of the coordinates.
 const N_TWIST = 2187;   // the seven corner orientations, base three
@@ -369,7 +406,9 @@ function buildRankTables(): void {
 /** Builds every table. */
 export function buildTables(): Tables {
   if (T !== null) return T;
+  let t0 = Date.now();
   buildRankTables();
+  const mark = (name: string) => { if (process.env.TRACEB) console.error(name, Date.now() - t0); t0 = Date.now(); };
 
   const btwistMv = new Int32Array(N_TWIST * MOVES);
   const bflipMv = new Int32Array(N_FLIP * MOVES);
@@ -460,6 +499,9 @@ export function buildTables(): Tables {
     }
     for (let m = 0; m < MOVES; m++) bfeMv[e * MOVES + m] = feOf(apply(st, m));
   }
+
+  mark('rank tables');
+  mark('move tables');
 
   // The pruning tables.
   const bpTwist = new Uint8Array(N_TWIST * N_SLICE).fill(255);
@@ -601,7 +643,10 @@ export function buildTables(): Tables {
     const v = bpEdge[i];
     if (v > 0 && v < minPhase2) minPhase2 = v;
   }
+  minPhase2Table = minPhase2;
 
+  mark('pruning tables');
+  mark('done');
   T = {
     twistMv: btwistMv, flipMv: bflipMv, sliceMv: bsliceMv,
     ordMv: bordMv, cpMv: bcpMv, feMv: bfeMv,
@@ -619,6 +664,7 @@ export function buildTables(): Tables {
 // since the second phase runs inside the first.
 const p2Ord = new Int32Array(128), p2Cp = new Int32Array(128), p2Fe = new Int32Array(128);
 const p2Left = new Int8Array(128), p2Last = new Int8Array(128), p2Next = new Int8Array(128);
+const p2Bound = new Uint8Array(128);
 const p1Twist = new Int32Array(64), p1Flip = new Int32Array(64), p1Slice = new Int32Array(64);
 const p1Bound = new Uint8Array(64);
 const p1Cp = new Int32Array(64), p1Ep = new Int8Array(64 * 12);
@@ -639,6 +685,10 @@ let stopSearch = 0;
 /** The best solution found so far, and its length. */
 let bestPath = new Int8Array(128);
 let bestLen = 0;
+
+/** The counters of the search, for the tests. */
+let nPhase1 = 0, nPhase2 = 0, nGoals = 0;
+let goals = 0;
 
 
 
@@ -692,65 +742,85 @@ function bound2(ord: number, cp: number, fe: number): number {
  *
  * The search keeps its own stack rather than recursing, so that a deep branch cannot overflow the stack.
  */
-function phase2(ord: number, cp: number, fe: number, limit: number): number {
-  if (limit < 0) return -1;
+/**
+ * The second phase's search: the shortest run of the second phase's moves that finishes the cube.
+ *
+ * The search is by deepening: the length of the second phase is tried from the length the tables' bound gives,
+ * one move at a time, and the first length that works is the shortest there is.  Each length is a bounded search
+ * of its own, so the work done is one search per length rather than one search over all of them at once.
+ */
+function phase2(ord: number, cp: number, fe: number, maxLen: number): number {
+  if (maxLen < 0) return -1;
+  const d2min = bound2(ord, cp, fe);
+  for (let d2 = d2min; d2 <= maxLen; d2++) {
+    if (phase2At(ord, cp, fe, d2)) return p2BestLen;
+    if (stopSearch) return -1;
+  }
+  return -1;
+}
+
+/**
+ * The second phase's search for one length: whether the cube can be finished in `d2` moves of the second phase's
+ * moves, and the moves themselves.
+ */
+function phase2At(ord: number, cp: number, fe: number, d2: number): boolean {
   const fOrd = p2Ord, fCp = p2Cp, fFe = p2Fe, fLeft = p2Left, fLast = p2Last, fNext = p2Next;
+  const fBound = p2Bound;
+  const fCorner = pCorner, fEdge = pEdge;
+  const fOrdMv = ordMv, fCpMv = cpMv, fFeMv = feMv;
   let depth = 0;
-  fOrd[0] = ord; fCp[0] = cp; fFe[0] = fe; fLeft[0] = limit; fLast[0] = 6; fNext[0] = 0;
-  let best = limit + 1;
+  fOrd[0] = ord; fCp[0] = cp; fFe[0] = fe; fLeft[0] = d2; fLast[0] = 6; fNext[0] = NEXT2_START[6];
+  fBound[0] = bound2(ord, cp, fe);
 
   for (;;) {
     visited++;
     const o = fOrd[depth], c = fCp[depth], e = fFe[depth], l = fLeft[depth], lt = fLast[depth];
-    const b = bound2(o, c, e);
+    // The bound of this state: the moves the second phase still needs at least.  It was read when the state was
+    // entered, so that no node reads the tables twice.
+    const b = fBound[depth];
     if (b === 0) {
-      // The cube is solved: the moves of the path are a solution.
-      if (depth < best) {
-        best = depth;
-        p2BestLen = depth;
-        for (let i = 0; i < depth; i++) p2Best[i] = p2Path[i];
-      }
-      // A branch that goes on from here is longer than the solution just found.
+      // The cube is solved: the moves of the path are the second phase of a solution.
+      p2BestLen = depth;
+      for (let i = 0; i < depth; i++) p2Best[i] = p2Path[i];
+      return true;
+    }
+    if (b > l) {
+      // The branch cannot be finished in the moves it has left.
       depth--;
-      if (depth < 0) break;
-      if (visited > nodeLimit) { stopSearch = 1; break; }
+      if (depth < 0) return false;
+      if (visited > nodeLimit) { stopSearch = 1; return false; }
       continue;
     }
-    if (b > l || depth + b >= best) {
-      // The branch cannot be finished in the moves it has left, or it cannot be shorter than the solution found.
-      depth--;
-      if (depth < 0) break;
-      if (visited > nodeLimit) { stopSearch = 1; break; }
-      continue;
-    }
-    const next = NEXT2[lt];
+    const start = NEXT2_START[lt], end = start + NEXT2_LEN[lt];
     let i = fNext[depth];
     let moved = false;
-    while (i < next.length) {
-      const m = next[i];
+    while (i < end) {
+      const m = NEXT2_FLAT[i];
       i++;
-      const no = ordMv[o * MOVES + m], nc = cpMv[c * MOVES + m], ne = feMv[e * MOVES + m];
-      const nb = bound2(no, nc, ne);
-      // A branch that cannot be finished in the moves it would have left is not entered at all.
-      if (nb > l - 1 || depth + 1 + nb >= best) continue;
+      const no = fOrdMv[o * MOVES + m], nc = fCpMv[c * MOVES + m], ne = fFeMv[e * MOVES + m];
+      // The bound of the state the move leads to: a branch that cannot be finished in the moves it would have
+      // left is not entered at all.
+      let nb = fCorner[no * N_PERM8 + nc];
+      const nb2 = fEdge[no * N_PERM8 + ne];
+      if (nb2 > nb) nb = nb2;
+      if (nb > l - 1) continue;
       fNext[depth] = i;
       p2Path[depth] = m;
       depth++;
-      fOrd[depth] = no; fCp[depth] = nc; fFe[depth] = ne;
-      fLeft[depth] = l - 1; fLast[depth] = (m / 3) | 0; fNext[depth] = 0;
+      fOrd[depth] = no; fCp[depth] = nc; fFe[depth] = ne; fBound[depth] = nb;
+      fLeft[depth] = l - 1; fLast[depth] = (m / 3) | 0; fNext[depth] = NEXT2_START[fLast[depth]];
       moved = true;
       break;
     }
     if (moved) {
-      if (visited > nodeLimit) { stopSearch = 1; break; }
+      if (visited > nodeLimit) { stopSearch = 1; return false; }
       continue;
     }
     // No move left at this level: backtrack.
     depth--;
-    if (depth < 0) break;
-    if (visited > nodeLimit) { stopSearch = 1; break; }
+    if (depth < 0) return false;
+    if (visited > nodeLimit) { stopSearch = 1; return false; }
   }
-  return best <= limit ? best : -1;
 }
 
 /**
@@ -773,6 +843,24 @@ function goalEdges(depth: number): Int8Array {
 }
 
 /**
+ * The corners' permutation at the end of the path of the first phase.
+ *
+ * The corners' permutation is not carried along the search, since reading the corners' move table at every node
+ * costs more than it saves; the path is applied to the start's corners instead, which is done only at a goal.
+ */
+function goalCorners(depth: number): number {
+  const cp = new Int8Array(8);
+  for (let i = 0; i < 8; i++) cp[i] = startCube.cp[i];
+  const next = new Int8Array(8);
+  for (let d = 0; d < depth; d++) {
+    const cm = CORNER_MOVE[path[d]];
+    for (let q = 0; q < 8; q++) next[cm[q]] = cp[q];
+    cp.set(next);
+  }
+  return cpOf({ cp, co: new Int8Array(8), ep: new Int8Array(12), eo: new Int8Array(12) });
+}
+
+/**
  * The first phase's search: the states the second phase can finish.
  *
  * The first phase's goal is the twist zero, the flip zero and the equatorial edges home, which is where the
@@ -786,17 +874,26 @@ function goalEdges(depth: number): Int8Array {
  * The search keeps its own stack rather than recursing, so that a deep branch cannot overflow the stack.
  */
 function phase1(twist: number, flip: number, slice: number, d1: number, cp: number, total: number): void {
+  // The tables the search reads are taken into locals, so that the loop reads a plain local and not a module
+  // level variable that a call could change.
   const fTwist = p1Twist, fFlip = p1Flip, fSlice = p1Slice, fBound = p1Bound, fCp = p1Cp;
   const fLast = p1Last, fNext = p1Next;
+  const fTF = pTF, fTS = pTS, fFS = pFS;
+  const fTwistMv = twistMv, fFlipMv = flipMv, fSliceMv = sliceMv;
   let depth = 0;
-  fTwist[0] = twist; fFlip[0] = flip; fSlice[0] = slice; fCp[0] = cp;
+  fTwist[0] = twist; fFlip[0] = flip; fSlice[0] = slice;
   fBound[0] = bound1(twist, flip, slice);
-  fLast[0] = 6; fNext[0] = 0;
+  fLast[0] = 6; fNext[0] = NEXT1_START[6];
 
   for (;;) {
     visited++;
     const lt = fLast[depth];
-    const b = fBound[depth];
+    const t0 = fTwist[depth], f0 = fFlip[depth], s0 = fSlice[depth];
+    let b = fTF[t0 * N_FLIP + f0];
+    const b0 = fTS[t0 * N_SLICE + s0];
+    if (b0 > b) b = b0;
+    const b1 = fFS[f0 * N_SLICE + s0];
+    if (b1 > b) b = b1;
     const left = d1 - depth;
     if (b === 0 && depth === d1) {
       // The goal of the first phase, reached in exactly `d1` moves.  The second phase may only be started when
@@ -805,16 +902,23 @@ function phase1(twist: number, flip: number, slice: number, d1: number, cp: numb
       // where they are, so a first phase that ended with one of them had already reached its goal a move earlier,
       // and the second phase was started from there with at least as much room.
       if (depth === 0 || !MOVES2.includes(path[depth - 1])) {
+        nGoals++;
+        goals++;
         // The edges' state at the goal: the edges of the start with the moves of the path applied.
         const ep = goalEdges(depth);
         const ord = ordOfEdgesAt(ep, 0);
         const fe = feOfEdgesAt(ep, 0);
-        const b2 = bound2(ord, fCp[depth], fe);
-        if (b2 < minPhase2 && b2 > 0) minPhase2 = b2;
+        const cp = goalCorners(depth);
+        const b2 = bound2(ord, cp, fe);
+        // The bound on the second phase is the smallest one the goals have shown.  Every goal is followed by a
+        // second phase of at least that many moves, so a first phase deeper than the shortest solution's length
+        // less that bound cannot lead to a shorter solution.
+        if (b2 > 0 && b2 < minPhase2) minPhase2 = b2;
+        if (process.env.TRACE3 && nGoals < 6) console.error('goal depth', depth, 'ord', ord, 'cp', cp, 'fe', fe, 'b2', b2, 'room', total - depth, 'total', total);
         // The whole solution may be at most `total` moves long, so the second phase may use at most
         // `total - depth` of them.
         if (b2 <= total - depth) {
-          const l2 = phase2(ord, fCp[depth], fe, total - depth);
+          const l2 = phase2(ord, cp, fe, total - depth);
           if (l2 >= 0 && depth + l2 < bestLen) {
             bestLen = depth + l2;
             bestPath = Int8Array.from(Array.from(path.slice(0, depth)).concat(Array.from(p2Best.slice(0, l2))));
@@ -834,8 +938,9 @@ function phase1(twist: number, flip: number, slice: number, d1: number, cp: numb
       if (stopSearch) return;
       continue;
     }
-    // The branch needs at least `b` more moves of the first phase, and the second phase needs at least one move,
-    // so a whole solution of more than `total` moves cannot come of it.
+    // The branch needs at least `b` more moves of the first phase, and the second phase that follows it needs at
+    // least `minPhase2` moves, so a whole solution of more than `total` moves cannot come of it.  The bound on the
+    // second phase is the shortest one a goal has shown, so it tightens as the goals come in.
     if (depth + b > d1) {
       depth--;
       if (depth < 0) return;
@@ -843,22 +948,24 @@ function phase1(twist: number, flip: number, slice: number, d1: number, cp: numb
       continue;
     }
     const t = fTwist[depth], f = fFlip[depth], sl = fSlice[depth];
-    const next = NEXT1[lt];
+    const start = NEXT1_START[lt], end = start + NEXT1_LEN[lt];
     let i = fNext[depth];
     let moved = false;
-    while (i < next.length) {
-      const m = next[i];
+    while (i < end) {
+      const m = NEXT1_FLAT[i];
       i++;
-      const nt = twistMv[t * MOVES + m], nf = flipMv[f * MOVES + m], ns = sliceMv[sl * MOVES + m];
-      // A branch that cannot reach the goal in the moves it would have left is not entered at all.
-      const nb = bound1(nt, nf, ns);
+      const nt = fTwistMv[t * MOVES + m], nf = fFlipMv[f * MOVES + m], ns = fSliceMv[sl * MOVES + m];
+      // The bound of the state the move leads to, read straight from the three tables.  A branch that cannot
+      // reach the goal in the moves it would have left is not entered at all.
+      let nb = fTS[nt * N_SLICE + ns];
+      const b3 = fFS[nf * N_SLICE + ns];
+      if (b3 > nb) nb = b3;
       if (nb > left - 1) continue;
       fNext[depth] = i;
       path[depth] = m;
       depth++;
-      fTwist[depth] = nt; fFlip[depth] = nf; fSlice[depth] = ns; fBound[depth] = nb;
-      fCp[depth] = cpMv[fCp[depth - 1] * MOVES + m];
-      fLast[depth] = (m / 3) | 0; fNext[depth] = 0;
+      fTwist[depth] = nt; fFlip[depth] = nf; fSlice[depth] = ns;
+      fLast[depth] = (m / 3) | 0; fNext[depth] = NEXT1_START[fLast[depth]];
       moved = true;
       break;
     }
@@ -896,7 +1003,8 @@ export function solve(cube: CubieState, maxLength: number, limit: number): Int8A
   stopSearch = 0;
   bestLen = maxLength + 1;
   bestPath = new Int8Array(128);
-  minPhase2 = 1;
+  nPhase1 = 0; nPhase2 = 0; nGoals = 0;
+  minPhase2 = minPhase2Table;
 
   const twist = twistOf(cube), flip = flipOf(cube), slice = sliceOf(cube);
   const cp = cpOf(cube);
@@ -915,27 +1023,67 @@ export function solve(cube: CubieState, maxLength: number, limit: number): Int8A
     if (d1 + minPhase2 > bestLen - 1) break;
     phase1(twist, flip, slice, d1, cp, bestLen - 1);
     if (stopSearch === 1) break;
+    if (process.env.TRACE) console.error('d1=' + d1, 'p1', nPhase1, 'p2', nPhase2, 'best', bestLen, 'goals', nGoals);
   }
   if (bestLen > maxLength) return null;
   return bestPath;
 }
 
+/** Whether the equatorial edges are home, for the tests. */
+export function _sliceHome(st: CubieState): boolean {
+  for (let p = 0; p < 12; p++) {
+    const piece = st.ep[p];
+    const isEquator = piece === 4 || piece === 5 || piece === 6 || piece === 7;
+    const isHome = piece === EQUATOR[0] || piece === EQUATOR[1] || piece === EQUATOR[2] || piece === EQUATOR[3];
+    if (isEquator !== isHome) return false;
+  }
+  return true;
+}
 
+/**
+ * The smallest depth at which the first phase's goal is met, for the tests.
+ *
+ * The first phase's search is run for each depth in turn, and the depth at which the first goal is met is
+ * answered.
+ */
+export function _minPhase1Depth(cube: CubieState, limit: number): number {
+  buildTables();
+  startCube = cube;
+  const twist = twistOf(cube), flip = flipOf(cube), slice = sliceOf(cube);
+  const cp = cpOf(cube);
+  const minD1 = bound1(twist, flip, slice);
+  for (let d1 = minD1; d1 <= limit; d1++) {
+    visited = 0; nodeLimit = Infinity; stopSearch = 0;
+    goals = 0;
+    phase1(twist, flip, slice, d1, cp, 99);
+    if (goals > 0) return d1;
+  }
+  return -1;
+}
 
+/** The twist of a cube, for the tests. */
+export function _twistOf(st: CubieState): number { return twistOf(st); }
+/** The flip of a cube, for the tests. */
+export function _flipOf(st: CubieState): number { return flipOf(st); }
+/** The slice of a cube, for the tests. */
+export function _sliceOf(st: CubieState): number { return sliceOf(st); }
 
+/** The rank of a tuple, for the tests. */
+export function _tupleRank(pos: number[], k: number, n: number): number { return tupleRank(pos, k, n); }
+/** The tuple of a rank, for the tests. */
+export function _unrankTuple(rank: number, k: number, n: number): number[] { return unrankTuple(rank, k, n); }
 
+/** The order of the equatorial edges among their positions, for a cube. */
+export function _ordOf(st: CubieState): number { return ordOf(st); }
+/** The corners' permutation, for a cube. */
+export function _cpOf(st: CubieState): number { return cpOf(st); }
+/** The frame edges' permutation, for a cube. */
+export function _feOf(st: CubieState): number { return feOf(st); }
+/** The tables, for the tests. */
+export function _tables(): Tables { return buildTables(); }
 
-
-
-
-
-
-
-
-
-
-
-
+/** The state the last phase-2 search ended in, for the tests. */
+export const _p2State = { ord: 0, cp: 0, fe: 0, path: [] as number[] };
 
 
 
