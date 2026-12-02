@@ -996,12 +996,24 @@ function phase1(twist: number, flip: number, slice: number, d1: number, cp: numb
  * budget is spent.
  */
 export function solve(cube: CubieState, maxLength: number, limit: number): Int8Array | null {
+  return solveUpTo(cube, maxLength, limit, maxLength + 1);
+}
+
+/**
+ * Searches the cube for a solution shorter than `cap`, and answers it with the moves.
+ *
+ * The search keeps the shortest solution it finds, and `cap` says how short a solution has to be to be worth
+ * keeping: the search prunes the branches that cannot reach the goal in the moves it has left, and the whole
+ * solution may be at most `cap` moves long.  So a cap that is one move under the best solution known makes the
+ * search look only for the shorter ones.
+ */
+export function solveUpTo(cube: CubieState, maxLength: number, limit: number, cap: number): Int8Array | null {
   tab = buildTables();
   startCube = cube;
   visited = 0;
   nodeLimit = limit;
   stopSearch = 0;
-  bestLen = maxLength + 1;
+  bestLen = cap < maxLength + 1 ? cap : maxLength + 1;
   bestPath = new Int8Array(128);
   nPhase1 = 0; nPhase2 = 0; nGoals = 0;
   minPhase2 = minPhase2Table;
@@ -1025,7 +1037,7 @@ export function solve(cube: CubieState, maxLength: number, limit: number): Int8A
     if (stopSearch === 1) break;
     if (process.env.TRACE) console.error('d1=' + d1, 'p1', nPhase1, 'p2', nPhase2, 'best', bestLen, 'goals', nGoals);
   }
-  if (bestLen > maxLength) return null;
+  if (bestLen >= cap || bestLen > maxLength) return null;
   return bestPath;
 }
 
@@ -1111,15 +1123,28 @@ const FRAMES = [0, 4, 8].map((k) => ROTATIONS[k]);
  * solution are renamed back to the cube's own faces.  Each search gets a share of the budget of states.
  */
 export function solveMulti(cube: CubieState, maxLength: number, limit: number): Int8Array | null {
-  const per = Math.floor(limit / FRAMES.length);
   let best: Int8Array | null = null;
-  for (const r of FRAMES) {
+  let spent = 0;
+  const share = Math.floor(limit / FRAMES.length);
+  for (let i = 0; i < FRAMES.length; i++) {
+    const r = FRAMES[i];
     const turned = rotateState(cube, r);
-    const s = solve(turned, maxLength, per);
-    if (s === null) continue;
+    // The frames share the budget of states.  Each frame is given a share, and what it does not use is left
+    // for the frames after it, so a frame that finds its answer early does not waste the rest.
+    const left = limit - spent;
+    if (left <= 0) break;
+    const reserve = share * (FRAMES.length - 1 - i);
+    const budget = left - reserve < share ? left - reserve : share;
+    if (budget <= 0) break;
+    // The search is told how short a solution has to be to be worth keeping, so a frame that comes after a good
+    // solution looks only for the shorter ones and prunes far more of its branches.
+    const cap = best === null ? maxLength + 1 : best.length;
+    const s = solveUpTo(turned, maxLength, budget, cap);
+    spent += visited;
+    if (s === null || s.length >= cap) continue;
     const back = new Int8Array(s.length);
-    for (let i = 0; i < s.length; i++) back[i] = r.inv[(s[i] / 3) | 0] * 3 + (s[i] % 3);
-    if (best === null || back.length < best.length) best = back;
+    for (let k = 0; k < s.length; k++) back[k] = r.inv[(s[k] / 3) | 0] * 3 + (s[k] % 3);
+    best = back;
   }
   return best;
 }
