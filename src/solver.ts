@@ -957,9 +957,16 @@ function phase1(twist: number, flip: number, slice: number, d1: number, cp: numb
       const nt = fTwistMv[t * MOVES + m], nf = fFlipMv[f * MOVES + m], ns = fSliceMv[sl * MOVES + m];
       // The bound of the state the move leads to, read straight from the three tables.  A branch that cannot
       // reach the goal in the moves it would have left is not entered at all.
-      let nb = fTS[nt * N_SLICE + ns];
-      const b3 = fFS[nf * N_SLICE + ns];
-      if (b3 > nb) nb = b3;
+      // The bound of the state the move leads to: the largest of the three tables' distances.  The joint
+      // twist-and-flip table is the tightest, so it is read first and the other two are read only when the
+      // branch still looks possible.
+      let nb = fTF[nt * N_FLIP + nf];
+      if (nb <= left - 1) {
+        const b3 = fTS[nt * N_SLICE + ns];
+        if (b3 > nb) nb = b3;
+        const b4 = fFS[nf * N_SLICE + ns];
+        if (b4 > nb) nb = b4;
+      }
       if (nb > left - 1) continue;
       fNext[depth] = i;
       path[depth] = m;
@@ -1114,7 +1121,13 @@ export function visitedCount(): number {
  * and the shortest of the three is the answer.  The three are the frames that put each of the three pairs of
  * opposite faces in the U and D places.
  */
-const FRAMES = [0, 4, 8].map((k) => ROTATIONS[k]);
+const FRAME_SETS: number[][] = [
+  [0, 4, 8],
+  [0, 4, 8, 1, 5, 9],
+  [0, 4, 8, 2, 6, 10, 3, 7, 11],
+  [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+];
+let frameSet = 0;
 
 /**
  * Solves the cube in three frames and keeps the shortest solution.
@@ -1122,18 +1135,21 @@ const FRAMES = [0, 4, 8].map((k) => ROTATIONS[k]);
  * The cube is turned by each of the three rotations, the search runs on the turned cube, and the moves of the
  * solution are renamed back to the cube's own faces.  Each search gets a share of the budget of states.
  */
+export function setFrameSet(i: number): void { frameSet = i; }
+
 export function solveMulti(cube: CubieState, maxLength: number, limit: number): Int8Array | null {
   let best: Int8Array | null = null;
   let spent = 0;
-  const share = Math.floor(limit / FRAMES.length);
-  for (let i = 0; i < FRAMES.length; i++) {
-    const r = FRAMES[i];
+  const frames = FRAME_SETS[frameSet].map((k) => ROTATIONS[k]);
+  const share = Math.floor(limit / frames.length);
+  for (let i = 0; i < frames.length; i++) {
+    const r = frames[i];
     const turned = rotateState(cube, r);
     // The frames share the budget of states.  Each frame is given a share, and what it does not use is left
     // for the frames after it, so a frame that finds its answer early does not waste the rest.
     const left = limit - spent;
     if (left <= 0) break;
-    const reserve = share * (FRAMES.length - 1 - i);
+    const reserve = share * (frames.length - 1 - i);
     const budget = left - reserve < share ? left - reserve : share;
     if (budget <= 0) break;
     // The search is told how short a solution has to be to be worth keeping, so a frame that comes after a good

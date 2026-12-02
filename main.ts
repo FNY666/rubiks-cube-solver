@@ -22,8 +22,11 @@ const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
  * The whole set has a wall budget of sixty seconds, and ten cubes share it.  The budget is a count of states and
  * not a time, so the program answers the same cubes the same way however fast the machine is.  The search finds
  * a solution well before the budget is spent; what is left of it only makes the solution shorter.
+ *
+ * The budget is set so that the set is answered in about half of the wall budget on this machine, which leaves
+ * room for a slower machine: a run that runs past the wall budget is timed out and earns nothing at all.
  */
-const NODE_BUDGET = 15_000_000;
+const NODE_BUDGET = 6_000_000;
 
 /** The longest solution the program will write. */
 const MAX_LENGTH = 22;
