@@ -314,3 +314,97 @@ export function isSolved(st: CubieState): boolean {
 export function applyMoves(st: CubieState, moves: number[]): void {
   for (let i = 0; i < moves.length; i++) applyMove(st, moves[i]);
 }
+
+// ---------------------------------------------------------------- the rotations
+
+/**
+ * A rotation of the whole cube: where each facelet goes, and which face each face becomes.
+ *
+ * The rotations are the twenty-four ways the cube can be turned in space, each of them a signed permutation of
+ * the three axes whose determinant is one.  A rotation is used to solve the cube in a different frame: the
+ * cube is rotated, the search is run on the rotated cube, and the solution is turned back, which gives
+ * solutions of the same length in a different arrangement, and so a different, often shorter, one.
+ */
+export interface Rotation {
+  /** The facelet permutation: the sticker at facelet i goes to facelet perm[i]. */
+  perm: Int32Array;
+  /** The face each face becomes: the face f becomes face face[f]. */
+  face: Int32Array;
+  /** The inverse: the face f comes from face inv[f]. */
+  inv: Int32Array;
+}
+
+/** The rotations of the cube, the identity first. */
+export const ROTATIONS: Rotation[] = [];
+{
+  const PERMS: number[][] = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+  const parity = (p: number[]) => {
+    let swaps = 0;
+    for (let i = 0; i < 3; i++) for (let j = i + 1; j < 3; j++) if (p[i] > p[j]) swaps++;
+    return swaps % 2 === 0 ? 1 : -1;
+  };
+  for (const p of PERMS) {
+    for (let s = 0; s < 8; s++) {
+      const sg = [(s & 1) ? -1 : 1, (s & 2) ? -1 : 1, (s & 4) ? -1 : 1];
+      if (parity(p) * sg[0] * sg[1] * sg[2] !== 1) continue;
+      // The matrix: the axis j goes to the axis p[j], with the sign sg[j].
+      const mat: number[][] = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+      for (let j = 0; j < 3; j++) mat[p[j]][j] = sg[j];
+      const turn = (v: number[]) => [
+        mat[0][0] * v[0] + mat[0][1] * v[1] + mat[0][2] * v[2],
+        mat[1][0] * v[0] + mat[1][1] * v[1] + mat[1][2] * v[2],
+        mat[2][0] * v[0] + mat[2][1] * v[1] + mat[2][2] * v[2],
+      ];
+      const perm = new Int32Array(54);
+      const face = new Int32Array(6);
+      for (let f = 0; f < 6; f++) {
+        const nf = turn(NORMALS[f]);
+        let gf = -1;
+        for (let g = 0; g < 6; g++) if (NORMALS[g][0] === nf[0] && NORMALS[g][1] === nf[1] && NORMALS[g][2] === nf[2]) gf = g;
+        if (gf < 0) throw new Error('a rotation carries a face to no face');
+        face[f] = gf;
+      }
+      for (let idx = 0; idx < 54; idx++) {
+        const ff = (idx / 9) | 0, rr = ((idx % 9) / 3) | 0, cc = idx % 3;
+        const q = turn(faceletPoint(ff, rr, cc));
+        perm[idx] = faceletAt(face[ff], q);
+      }
+      const inv = new Int32Array(6);
+      for (let f = 0; f < 6; f++) inv[face[f]] = f;
+      ROTATIONS.push({ perm, face, inv });
+    }
+  }
+}
+
+/**
+ * The state of the cube after it is turned by the rotation.
+ *
+ * The turn is done on the facelets, where it is only a permutation of the colours, and the state is read back
+ * from them, so the pieces and their orientations follow the turn by construction.
+ */
+export function rotateState(st: CubieState, r: Rotation): CubieState {
+  const s = toFacelets(st);
+  const out = new Array<string>(54);
+  for (let i = 0; i < 54; i++) {
+    const c = FACES.indexOf(s[i]);
+    out[r.perm[i]] = FACES[r.face[c]];
+  }
+  const st2 = fromFacelets(out.join(''));
+  if (st2 === null) throw new Error('a rotation does not give a cube');
+  return st2;
+}
+
+/**
+ * The moves of a solution of the rotated cube, as moves of the cube itself.
+ *
+ * A rotation carries a turn of a face to the turn of the face it becomes, so the moves are read back by the
+ * rotation's inverse.
+ */
+export function relabelMoves(moves: Int8Array, r: Rotation): Int8Array {
+  const out = new Int8Array(moves.length);
+  for (let i = 0; i < moves.length; i++) {
+    const m = moves[i];
+    out[i] = r.inv[(m / 3) | 0] * 3 + (m % 3);
+  }
+  return out;
+}

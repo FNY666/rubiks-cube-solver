@@ -12,7 +12,7 @@
 // answers the same cubes the same way on every run.  The search counts the states it visits and never reads a
 // clock: the work it does is a function of the cubes it is given, not of the machine's speed.
 
-import { CORNER_MOVE, CORNER_FLIP, EDGE_MOVE, EDGE_FLIP, type CubieState } from './cube.ts';
+import { CORNER_MOVE, CORNER_FLIP, EDGE_MOVE, EDGE_FLIP, ROTATIONS, rotateState, type CubieState } from './cube.ts';
 
 // ---------------------------------------------------------------- the moves
 
@@ -1090,4 +1090,36 @@ export const _p2State = { ord: 0, cp: 0, fe: 0, path: [] as number[] };
 /** The number of states the last search visited. */
 export function visitedCount(): number {
   return visited;
+}
+
+// ---------------------------------------------------------------- the multi-axis search
+
+/**
+ * The three frames the search runs in.
+ *
+ * The two-phase search always takes the U and D faces as the polar pair, so it always looks for a solution of
+ * the same shape.  Turning the cube in space before the search makes it look for a solution of another shape,
+ * and the shortest of the three is the answer.  The three are the frames that put each of the three pairs of
+ * opposite faces in the U and D places.
+ */
+const FRAMES = [0, 4, 8].map((k) => ROTATIONS[k]);
+
+/**
+ * Solves the cube in three frames and keeps the shortest solution.
+ *
+ * The cube is turned by each of the three rotations, the search runs on the turned cube, and the moves of the
+ * solution are renamed back to the cube's own faces.  Each search gets a share of the budget of states.
+ */
+export function solveMulti(cube: CubieState, maxLength: number, limit: number): Int8Array | null {
+  const per = Math.floor(limit / FRAMES.length);
+  let best: Int8Array | null = null;
+  for (const r of FRAMES) {
+    const turned = rotateState(cube, r);
+    const s = solve(turned, maxLength, per);
+    if (s === null) continue;
+    const back = new Int8Array(s.length);
+    for (let i = 0; i < s.length; i++) back[i] = r.inv[(s[i] / 3) | 0] * 3 + (s[i] % 3);
+    if (best === null || back.length < best.length) best = back;
+  }
+  return best;
 }
